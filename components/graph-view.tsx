@@ -820,7 +820,7 @@ function GraphSettingsControl({
 /** The phone's second tool row (port decision D10): Chains, Import and the
  *  gear under the search, so the row never reaches the menu button. */
 function SecondToolRow({ children }: { children: React.ReactNode }) {
-	return <div className="flex items-start gap-2">{children}</div>;
+	return <div className="flex max-w-full items-start gap-2">{children}</div>;
 }
 
 /** The top-chrome actions row's body (empty-graph chrome wave, owner
@@ -910,7 +910,7 @@ export function GraphChromeRow({
 				</div>
 			{/* Import notes — its own container (36px, header band); ALWAYS
 			    rendered (the empty-graph ruling above — the entry point). */}
-			<NotesImportControl importing={importing} onImportFiles={onImportFiles} />
+			<NotesImportControl importing={importing} onImportFiles={onImportFiles} fitWidth={rows === 2} />
 			{!isEmpty && (
 				// Rendering settings — own component; the gear toggles it. The
 				// gear sits at the far right (owner, round 3) so its panel drops
@@ -1679,7 +1679,7 @@ export function GraphView({
 			    the settings/coverage dropdowns (owner report), still hoverable
 			    and clickable on top of them. The row is a stacking context, so
 			    its open dropdowns cover the number; clicks land on the panel. */}
-			<div className={cn("relative z-20 flex min-w-0 items-start gap-2", toolRows === 2 && "flex-col items-end")}>
+			<div className={cn("relative z-20 flex min-w-0 items-start gap-2", toolRows === 2 && "max-w-full flex-col items-end")}>
 				{/* The actions row (empty-graph chrome wave, owner 2026-09-25):
 				    Import Notes always — the empty graph's entry point; search +
 				    settings only when nodes exist, fading in on their mount. */}
