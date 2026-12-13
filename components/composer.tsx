@@ -9,6 +9,7 @@ import { useOptionalInteractionLayers } from "./interaction-layers";
 import { isInteractionScopeEligible } from "./plugin-input-focus";
 import { isSubmitEnter } from "@/components/enter-chord";
 import { usePhoneLayout } from "@/components/phone-layout-context";
+import { LearnerImageStrip, type LearnerImageClipboard } from "./learner-image-clipboard";
 
 /**
  * The chat composer — content row ONLY (the persistent rounded shell lives in
@@ -63,6 +64,7 @@ export function ChatSessionComposer({
 	nextProblem,
 	onNext,
 	pendingInput = false,
+	clipboard,
 }: {
 	busy: boolean;
 	value: string;
@@ -79,10 +81,11 @@ export function ChatSessionComposer({
 	nextProblem?: boolean;
 	onNext?: () => void;
 	pendingInput?: boolean;
+	clipboard?: LearnerImageClipboard;
 }) {
 	const [draft, setDraft] = useState(value);
 	useLayoutEffect(() => { setDraft(value); }, [revision, value]);
-	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput);
+	const canSend = sendAllowed && (draft.trim().length > 0 || dictationActive || pendingInput || !!clipboard?.images.length);
 	const applyDraft = useCallback((next: string) => {
 		setDraft(next);
 		onChange(next);
@@ -102,6 +105,7 @@ export function ChatSessionComposer({
 			placeholder={placeholder}
 			nextProblem={nextProblem}
 			onNext={onNext}
+			clipboard={clipboard}
 		/>
 	);
 }
@@ -121,6 +125,7 @@ export function Composer({
 	onNext,
 	defaultDropTarget = true,
 	fileInsertion = true,
+	clipboard,
 }: {
 	busy: boolean;
 	value: string;
@@ -149,6 +154,8 @@ export function Composer({
 	/** Neutral plugin composers opt out without changing core defaults. */
 	defaultDropTarget?: boolean;
 	fileInsertion?: boolean;
+	/** Only the in-session native composer opts into learner image paste. */
+	clipboard?: LearnerImageClipboard;
 }) {
 	const controller = useOptionalInteractionLayers();
 	const { enterInsertsNewline } = usePhoneLayout();
@@ -163,16 +170,19 @@ export function Composer({
 	return (
 		<form
 			data-testid="composer"
-			className="flex items-end gap-1.5 p-1.5"
+			className="flex flex-col gap-1.5 p-1.5"
 			onSubmit={(e) => {
 				e.preventDefault();
 				act();
 			}}
 		>
+			{clipboard && <LearnerImageStrip clipboard={clipboard} />}
+			<div className="flex items-end gap-1.5">
 			<PathInput
 				ref={editorRef}
 				value={value}
 				onValueChange={onChange}
+				onPasteImages={clipboard?.onPasteImages}
 				defaultDropTarget={defaultDropTarget}
 				fileInsertion={fileInsertion}
 				onKeyDown={(e) => {
@@ -241,6 +251,7 @@ export function Composer({
 						{busy && !canSend ? <SquareIcon className="size-4" /> : <CornerDownLeftIcon className="size-5" />}
 					</button>
 				)}
+			</div>
 		</form>
 	);
 }

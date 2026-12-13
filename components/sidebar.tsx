@@ -69,6 +69,8 @@ import { FilePathDropZone } from "@/components/file-path-drop-zone";
 import { overlayDrawer, sidebarOpen, sidebarToggleAction, type OverlayDrawerEvent } from "@/components/phone-layout";
 import { usePhoneLayout } from "@/components/phone-layout-context";
 import { useSessionDrawerLayer } from "@/components/session-drawer";
+import type { DesktopUIPreferences } from "@/components/ui-preferences";
+export { NARROW_WIDTH as SIDEBAR_AUTOCLOSE } from "@/components/phone-layout";
 
 // Module scope, guarded for SSR (the server has no navigator).
 const IS_ELECTRON = typeof navigator !== "undefined" && navigator.userAgent.includes("Electron");
@@ -85,12 +87,15 @@ declare global {
 			chooseAttachmentFolder?: () => Promise<string | null>;
 			/** Open only the app-owned community plugins directory. */
 			openPluginsFolder?: () => Promise<void>;
+			/** Host-owned device UI preferences. Not a plugin API. */
+			uiPreferences?: DesktopUIPreferences;
 			/** External Next desktop-dev uses the server's web connections. */
 			subscriptionTransport?: "desktop" | "web";
 			openSubscriptionBrowser?: (action: string) => Promise<void>;
 			chatgpt?: ChatGPTControlBridge;
 			subscriptions?: NativeSubscriptionControlBridge;
-			expandWindow: () => void;
+			/** Optional minimum viewport width in CSS pixels; no argument keeps the sidebar behavior. */
+			expandWindow: (minimumCssWidth?: number) => void;
 			/** Native chrome follows the active theme (theme wave): main sets
 			 *  themeSource and repaints the window background / overlay. */
 			setAppearance?: (a: { mode: ThemeMode; background: string }) => void;
@@ -114,6 +119,7 @@ type DrawerCloseEvent = Exclude<OverlayDrawerEvent, "toggle">;
 
 interface SidebarState {
 	open: boolean;
+	requestedOpen: boolean;
 	toggle: () => void;
 	/** The list floats over the page as a drawer (narrow browser). */
 	overlay: boolean;
@@ -123,6 +129,7 @@ interface SidebarState {
 
 const SidebarContext = createContext<SidebarState>({
 	open: false,
+	requestedOpen: false,
 	toggle: () => {},
 	overlay: false,
 	close: () => {},
@@ -136,7 +143,9 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	useEffect(() => {
 		const bridge = window.lh?.chatgpt;
 		if (!bridge) return;
-		const off = bridge.onChange(() => notifySettingsSaved("keys"));
+		const off = bridge.onChange((notifyCatalogReaders) => {
+			if (notifyCatalogReaders !== false) notifySettingsSaved("keys");
+		});
 		notifySettingsSaved("keys"); // cover changes missed before this root-lifetime subscription
 		return off;
 	}, []);
@@ -229,7 +238,7 @@ export function SidebarProvider({ children }: { children: React.ReactNode }) {
 	}, [toggle]);
 
 	return (
-		<SidebarContext.Provider value={{ open: sidebarOpen({ shell, preference: open, overlayOpen }), toggle, overlay, close }}>
+		<SidebarContext.Provider value={{ open: sidebarOpen({ shell, preference: open, overlayOpen }), requestedOpen: open, toggle, overlay, close }}>
 			{/* Transitions gated on mount: no slide-in flash on page load. The
 			    drawer's slide uses the same gate (port decision D7) — the
 			    phone layout lands in a layout effect, before this flips, so the
@@ -1118,7 +1127,10 @@ function SessionsSidebar() {
 				    highlights run to the edge; it shows while scrolling/hovering. */}
 				<OverlayScrollArea scrollRef={listRef} data-testid="session-list" className="flex flex-col" {...folderDrop.containerProps}>
 					{(creatingFolder?.parentId === null || (rows !== null && rows.length > 0)) && (
-						<div data-testid="session-rows">
+						// isolate: the folder rules sit at z-10 above the rows; keep that
+						// inside this list so they don't paint over a floating side question
+						// dragged over the sidebar.
+						<div data-testid="session-rows" className="isolate">
 							{creatingFolder?.parentId === null && (
 								<NewFolderRow depth={0} compact={compactSessionList} onDone={() => setCreatingFolder(null)}
 									onCreate={(name) => changeFolders({ action: "create-folder", name, parentId: null })} />

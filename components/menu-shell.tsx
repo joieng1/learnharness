@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
+import { computePopupPlacement, popupAnchorRect, useAnchoredPlacement, type PopupAlign, type PopupPlacement, type PopupSide } from "./anchored-popup-placement";
 import { createPortal } from "react-dom";
 import { INTERACTION_LAYER_Z_BASE } from "./host-dialog";
 import { usePhoneLayout } from "./phone-layout-context";
@@ -38,12 +39,6 @@ import { InteractionLayerOwner, useInteractionLayer, useInteractionLayers, type 
  * a positioned menu.
  */
 
-const GAP = 4; // anchor edge → menu (the bespoke shells' settled 4px)
-const EDGE = 8; // viewport floor the menu never enters
-const CAP_VH = 0.6; // 60vh — the graph pattern's cap
-const MIN_USABLE = 96; // floor: a shorter cap is an unusable sliver; the
-// cap then overflows the edge instead of crushing the menu
-
 /** A MenuShell mounted = a dropdown open (fix wave, owner ruling:
  *  the settings dialog's content column locks while any menu is down —
  *  no scrolling under a dropdown). The shell stays placement-only: it
@@ -54,81 +49,14 @@ const MIN_USABLE = 96; // floor: a shorter cap is an unusable sliver; the
 export const MENU_OPEN_EVENT = "lh:menu-open";
 export const MENU_CLOSE_EVENT = "lh:menu-close";
 
-export type MenuSide = "up" | "down";
-export type MenuAlign = "left" | "right";
-
-/** One placement decision. `style` is the fixed-position payload; the side
- *  rides back for the flip assertion in tests. */
-export interface MenuPlacement {
-	side: MenuSide;
-	style: Record<string, string | number>;
-	maxHeight: number;
+export type MenuSide = PopupSide;
+export type MenuAlign = PopupAlign;
+export type MenuPlacement = PopupPlacement;
+export function computeMenuPlacement(rect: Parameters<typeof computePopupPlacement>[0], viewport: { width: number; height: number },
+	contentHeight: number, preferredSide: MenuSide, align: MenuAlign, menuWidth?: number): MenuPlacement {
+	return computePopupPlacement(rect, viewport, contentHeight, preferredSide, align, undefined, menuWidth);
 }
-
-/** Pure: the placement decision — anchored rect + viewport + the menu's
- *  UNCAPPED content height (scrollHeight, so re-placements after a search
- *  filter re-measure honestly) → side, fixed style, cap. Flip rule: stay
- *  on the preferred side unless it cannot show the full content AND the
- *  other side is roomier. The cap always keeps the menu inside its side's
- *  room when there is room; the floor keeps it usable when there isn't. */
-export function computeMenuPlacement(
-	rect: { top: number; bottom: number; left: number; right: number },
-	viewport: { width: number; height: number },
-	contentHeight: number,
-	preferredSide: MenuSide,
-	align: MenuAlign,
-	/** The measured menu width; when given, a menu that would cross a
-	 *  viewport edge (a phone) slides back inside the EDGE floor. */
-	menuWidth?: number,
-): MenuPlacement {
-	const availDown = viewport.height - EDGE - (rect.bottom + GAP);
-	const availUp = rect.top - GAP - EDGE;
-	// contentHeight ≤ 0 (nothing measured yet) keeps the preferred side —
-	// the hidden first pass re-measures and decides with real numbers.
-	let side = preferredSide;
-	if (contentHeight > 0) {
-		const preferredAvail = preferredSide === "down" ? availDown : availUp;
-		const otherAvail = preferredSide === "down" ? availUp : availDown;
-		if (contentHeight > preferredAvail && otherAvail > preferredAvail) {
-			side = preferredSide === "down" ? "up" : "down";
-		}
-	}
-	const avail = side === "down" ? availDown : availUp;
-	const maxHeight = Math.max(MIN_USABLE, Math.min(CAP_VH * viewport.height, avail));
-	const horizontal = menuWidth === undefined
-		? anchoredHorizontal(rect, viewport, align)
-		: clampedHorizontal(rect, viewport, align, menuWidth);
-	const vertical: Record<string, number> =
-		side === "down" ? { top: rect.bottom + GAP } : { bottom: viewport.height - rect.top + GAP };
-	return { side, style: { ...horizontal, ...vertical }, maxHeight };
-}
-
-type AnchorRect = { top: number; bottom: number; left: number; right: number };
-
-function anchoredHorizontal(rect: AnchorRect, viewport: { width: number }, align: MenuAlign): Record<string, number> {
-	return align === "right" ? { right: viewport.width - rect.right } : { left: rect.left };
-}
-
-/** Keeps the anchor alignment when the menu fits; otherwise pins the
- *  menu's left edge inside [EDGE, viewport − EDGE − width]. On desktop
- *  only menus that already overflowed the viewport move. */
-function clampedHorizontal(rect: AnchorRect, viewport: { width: number }, align: MenuAlign, menuWidth: number): Record<string, number> {
-	const left = align === "right" ? rect.right - menuWidth : rect.left;
-	const clamped = Math.max(EDGE, Math.min(left, viewport.width - EDGE - menuWidth));
-	return clamped === left ? anchoredHorizontal(rect, viewport, align) : { left: clamped };
-}
-
-/** The rect a menu places against: a virtual anchor (a text range) wins
- *  when it yields one, else the element seam. */
-export function menuAnchorRect(
-	{ getAnchorRect, anchorRef, anchorTestid }: { getAnchorRect?: () => AnchorRect | null; anchorRef?: RefObject<HTMLElement | null>; anchorTestid?: string },
-	doc: Pick<Document, "querySelector">,
-): AnchorRect | null {
-	const virtual = getAnchorRect?.();
-	if (virtual) return virtual;
-	const element = anchorRef ? anchorRef.current : anchorTestid !== undefined ? doc.querySelector(`[data-testid="${anchorTestid}"]`) : null;
-	return element?.getBoundingClientRect() ?? null;
-}
+export const menuAnchorRect = popupAnchorRect;
 
 /** The shared shell. One anchor seam: pass `anchorRef` (a live element
  *  ref) or `anchorTestid` (the settings section's pattern — the trigger is
@@ -146,10 +74,11 @@ export function MenuShell({
 	children,
 	onClose,
 	ownerId,
+	highlightOptions = true,
 }: {
 	anchorRef?: RefObject<HTMLElement | null>;
 	anchorTestid?: string;
-	getAnchorRect?: () => AnchorRect | null;
+	getAnchorRect?: Parameters<typeof popupAnchorRect>[0]["getAnchorRect"];
 	/** The menu body's own testid (sites assert it). */
 	testid: string;
 	/** Which way the menu opens from the anchor when both sides fit. */
@@ -165,9 +94,12 @@ export function MenuShell({
 	children: ReactNode;
 	onClose?: (reason: CloseReason) => CloseOutcome | void;
 	ownerId?: string;
+	/** General content popovers (e.g. quotation cards) use the shell's
+	 * placement but must not inherit dropdown option styling. */
+	highlightOptions?: boolean;
 }) {
 	const menuRef = useRef<HTMLDivElement>(null);
-	const [placed, setPlaced] = useState<MenuPlacement | null>(null);
+	const placed = useAnchoredPlacement({ root: menuRef, anchorRef, anchorTestid, getAnchorRect, preferredSide, align });
 	const focusedOnceRef = useRef(false);
 	const controller = useInteractionLayers();
 	const { touchPhone } = usePhoneLayout();
@@ -242,42 +174,6 @@ export function MenuShell({
 		buttons[next]?.focus();
 	};
 
-	// Read through a ref so a fresh callback each render never re-runs placement.
-	const getAnchorRectRef = useRef(getAnchorRect);
-	getAnchorRectRef.current = getAnchorRect;
-
-	// Measure + (re)place: on mount, then on every capture-phase scroll and
-	// resize (rAF-throttled). scrollHeight keeps the flip decision honest
-	// after the content changes shape (a search filtering the list).
-	useLayoutEffect(() => {
-		let raf = 0;
-		const place = () => {
-			const rect = menuAnchorRect({ getAnchorRect: getAnchorRectRef.current, anchorRef, anchorTestid }, document);
-			if (!rect || !menuRef.current) return;
-			const p = computeMenuPlacement(
-				rect,
-				{ width: window.innerWidth, height: window.innerHeight },
-				menuRef.current.scrollHeight,
-				preferredSide,
-				align,
-				menuRef.current.offsetWidth,
-			);
-			setPlaced(p);
-		};
-		place();
-		const rePlace = () => {
-			cancelAnimationFrame(raf);
-			raf = requestAnimationFrame(place);
-		};
-		window.addEventListener("scroll", rePlace, true);
-		window.addEventListener("resize", rePlace);
-		return () => {
-			cancelAnimationFrame(raf);
-			window.removeEventListener("scroll", rePlace, true);
-			window.removeEventListener("resize", rePlace);
-		};
-	}, [anchorRef, anchorTestid, preferredSide, align]);
-
 	// First pass: mounted hidden at the viewport's top-left so the layout
 	// effect can measure the real content height before anything is seen.
 	// The menu is positioned ONCE and then only re-anchored — no flash.
@@ -288,6 +184,7 @@ export function MenuShell({
 				ref={menuRef}
 				data-testid={testid}
 				data-lh-menu=""
+				data-lh-menu-options={highlightOptions ? "" : undefined}
 				style={{ position: "fixed", left: 0, top: 0, visibility: "hidden", width }}
 				className={menuClass}
 			>
@@ -301,6 +198,7 @@ export function MenuShell({
 			ref={menuRef}
 			data-testid={testid}
 			data-lh-menu=""
+			data-lh-menu-options={highlightOptions ? "" : undefined}
 			tabIndex={-1}
 			onKeyDown={onBodyKeyDown}
 			style={{ position: "fixed", zIndex: INTERACTION_LAYER_Z_BASE + layer.order, ...placed.style, maxHeight: placed.maxHeight, overflowY: "auto", width }}
